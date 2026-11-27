@@ -940,14 +940,36 @@ def get_video_info():
                 has_1080 = any("1080" in f.get("qualityLabel", "") for f in adapt + prog)
                 has_720 = any("720" in f.get("qualityLabel", "") for f in adapt + prog)
 
+                prog_direct = next((f.get("url") for f in prog if f.get("url")), None)
+                prog_720_url = next((f.get("url") for f in prog if "720" in f.get("qualityLabel", "") and f.get("url")), None)
+                prog_360_url = next((f.get("url") for f in prog if "360" in f.get("qualityLabel", "") and f.get("url")), None) or prog_direct
+
                 quality_options = []
+                # Direct instant download options (bypasses datacenter bot blocks)
+                if prog_360_url:
+                    quality_options.append({
+                        "id": "direct_fast",
+                        "label": "Fast Direct MP4 (Sound Included)",
+                        "ext": "mp4",
+                        "badge": "Instant ⚡",
+                        "desc": "High Speed CDN Download (No Waiting)",
+                        "direct_url": prog_360_url
+                    })
+
                 quality_options.append({"id": "best", "label": "Maximum Quality (Best)", "ext": "mp4", "badge": "Best MP4", "desc": "Auto Highest Res (Sound Included)"})
                 if has_1080:
                     quality_options.append({"id": "1080", "label": "Full HD (1080p)", "ext": "mp4", "badge": "1080p MP4", "desc": "Best Quality"})
                 if has_720:
                     quality_options.append({"id": "720", "label": "HD (720p)", "ext": "mp4", "badge": "720p MP4", "desc": "Standard HD"})
                 quality_options.append({"id": "480", "label": "SD (480p)", "ext": "mp4", "badge": "480p MP4", "desc": "Fast & Light"})
-                quality_options.append({"id": "360", "label": "SD (360p)", "ext": "mp4", "badge": "360p MP4", "desc": "Fast & Mobile Friendly"})
+                quality_options.append({
+                    "id": "360",
+                    "label": "SD (360p)",
+                    "ext": "mp4",
+                    "badge": "360p MP4",
+                    "desc": "Mobile Friendly",
+                    "direct_url": prog_360_url
+                })
                 quality_options.append({"id": "mp3", "label": "Audio Only (MP3)", "ext": "mp3", "badge": "MP3 Audio", "desc": "High Quality 192k"})
 
                 return jsonify({

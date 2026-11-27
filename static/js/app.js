@@ -243,6 +243,9 @@ document.addEventListener("DOMContentLoaded", () => {
             const opt = document.createElement("div");
             opt.className = `quality-option ${idx === 0 ? "selected" : ""}`;
             opt.dataset.id = q.id;
+            if (q.direct_url) {
+                opt.dataset.directUrl = q.direct_url;
+            }
 
             const isAudio = q.ext === "mp3";
             const isImage = q.ext === "jpg" || q.ext === "png" || q.ext === "jpeg" || q.id.startsWith("photo");
@@ -280,6 +283,37 @@ document.addEventListener("DOMContentLoaded", () => {
     // Start Download
     startDownloadBtn.addEventListener("click", async () => {
         if (!currentVideoData) return;
+
+        const selectedOpt = document.querySelector(".quality-option.selected");
+        const directUrl = selectedOpt ? selectedOpt.dataset.directUrl : null;
+
+        // If direct stream URL is available (e.g. YouTube CDN stream), start instant direct download in browser
+        if (directUrl) {
+            progressBox.style.display = "block";
+            progressBarFill.style.width = "100%";
+            progressPercent.textContent = "100%";
+            progressStatusText.innerHTML = '<i class="fa-solid fa-circle-check" style="color:var(--success)"></i> Download Started!';
+            progressSpeed.innerHTML = '<i class="fa-solid fa-bolt"></i> High-Speed CDN Stream';
+            progressEta.innerHTML = '<i class="fa-solid fa-check"></i> Complete';
+
+            directDownloadLink.href = directUrl;
+            const safeName = (currentVideoData.title || "video").replace(/[\\/:*?"<>|]/g, "_") + ".mp4";
+            directDownloadLink.setAttribute("download", safeName);
+            directDownloadLink.setAttribute("target", "_blank");
+            downloadReadyBox.style.display = "flex";
+
+            // Trigger client download
+            const a = document.createElement("a");
+            a.href = directUrl;
+            a.download = safeName;
+            a.target = "_blank";
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+
+            showToast("Direct download shuru ho gaya!");
+            return;
+        }
 
         startDownloadBtn.disabled = true;
         progressBox.style.display = "block";
