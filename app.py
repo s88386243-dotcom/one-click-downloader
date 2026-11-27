@@ -10,6 +10,7 @@ import ipaddress
 import subprocess
 import threading
 import concurrent.futures
+import requests
 import urllib.request
 from urllib.parse import urlparse
 from datetime import datetime
@@ -451,13 +452,18 @@ def serve_robots():
 def serve_sitemap():
     return send_file(os.path.join(BASE_DIR, "sitemap.xml"), mimetype="application/xml")
 
+@app.route("/app-ads.txt")
+def serve_app_ads():
+    """Serve Start.io app-ads.txt verification file for mobile ad networks."""
+    return send_file(os.path.join(BASE_DIR, "app-ads.txt"), mimetype="text/plain")
+
 @app.route("/google84aae8bf3db6dc70.html")
 def serve_google_verification():
     return send_file(os.path.join(BASE_DIR, "google84aae8bf3db6dc70.html"), mimetype="text/html")
 
 # --- YouTube RapidAPI Engine Configuration ---
-RAPIDAPI_KEY = os.environ.get("RAPIDAPI_KEY", "7ca6e5ac3emsh2d893690354b277p1b1451jsn7aa5be9f0834")
-RAPIDAPI_HOST = os.environ.get("RAPIDAPI_HOST", "yt-api.p.rapidapi.com")
+RAPIDAPI_KEY = (os.environ.get("RAPIDAPI_KEY") or "").strip() or "7ca6e5ac3emsh2d893690354b277p1b1451jsn7aa5be9f0834"
+RAPIDAPI_HOST = (os.environ.get("RAPIDAPI_HOST") or "").strip() or "yt-api.p.rapidapi.com"
 
 def extract_youtube_video_id(url):
     """Extract 11-char YouTube video ID from various URL formats."""
@@ -490,52 +496,51 @@ def fetch_youtube_rapidapi(vid):
         raise Exception(data.get("message") or "RapidAPI could not resolve YouTube video.")
 
 def download_stream_to_file(stream_url, dest_path, task_id, start_pct=0, end_pct=100):
-    """Download stream sequentially in chunks (fallback or small streams)."""
-    req = urllib.request.Request(
-        stream_url,
-        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-    )
-    with urllib.request.urlopen(req, timeout=40) as response, open(dest_path, "wb") as out_file:
-        total_size = int(response.headers.get("content-length", 0))
+    """Download stream sequentially in chunks using resilient requests session."""
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    }
+    with requests.get(stream_url, headers=headers, stream=True, timeout=45) as r:
+        r.raise_for_status()
+        total_size = int(r.headers.get("content-length", 0))
         downloaded = 0
         chunk_size = 512 * 1024
         start_time = time.time()
         last_update = start_time
 
-        while True:
-            chunk = response.read(chunk_size)
-            if not chunk:
-                break
-            out_file.write(chunk)
-            downloaded += len(chunk)
-            now = time.time()
-            if now - last_update >= 0.35:
-                last_update = now
-                pct_range = end_pct - start_pct
-                curr_pct = round(start_pct + (downloaded / total_size * pct_range), 1) if total_size else round((start_pct + end_pct) / 2, 1)
-                speed_bytes = downloaded / max(now - start_time, 0.001)
-                speed_str = f"{speed_bytes / (1024 * 1024):.1f} MB/s" if speed_bytes > 1024 * 1024 else f"{speed_bytes / 1024:.0f} KB/s"
-                update_task_state(task_id, percent=curr_pct, speed=speed_str, status="downloading")
+        with open(dest_path, "wb") as out_file:
+            for chunk in r.iter_content(chunk_size=chunk_size):
+                if chunk:
+                    out_file.write(chunk)
+                    downloaded += len(chunk)
+                    now = time.time()
+                    if now - last_update >= 0.35:
+                        last_update = now
+                        pct_range = end_pct - start_pct
+                        curr_pct = round(start_pct + (downloaded / total_size * pct_range), 1) if total_size else round((start_pct + end_pct) / 2, 1)
+                        speed_bytes = downloaded / max(now - start_time, 0.001)
+                        speed_str = f"{speed_bytes / (1024 * 1024):.1f} MB/s" if speed_bytes > 1024 * 1024 else f"{speed_bytes / 1024:.0f} KB/s"
+                        update_task_state(task_id, percent=curr_pct, speed=speed_str, status="downloading")
     return True
 
 def download_stream_turbo(stream_url, dest_path, task_id, start_pct=0, end_pct=100, max_workers=6):
     """
     High-speed turbo multi-threaded chunked downloader for Google Video CDN streams.
-    Bypasses YouTube's ~0.09 MB/s playback throttle by downloading parallel HTTP Range chunks
-    at 3-10+ MB/s, reducing download time from minutes to just a few seconds.
+    Bypasses YouTube's playback throttling by downloading parallel HTTP Range chunks
+    at high speed, reducing download time from minutes to just a few seconds.
     """
     total_size = 0
     try:
-        probe_req = urllib.request.Request(
-            stream_url,
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", "Range": "bytes=0-0"}
-        )
-        with urllib.request.urlopen(probe_req, timeout=12) as probe_res:
-            cr = probe_res.headers.get("Content-Range", "")
-            if cr and "/" in cr:
-                total_size = int(cr.split("/")[-1])
-            else:
-                total_size = int(probe_res.headers.get("Content-Length", 0))
+        probe_hdrs = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            "Range": "bytes=0-0"
+        }
+        probe_res = requests.get(stream_url, headers=probe_hdrs, timeout=12, stream=True)
+        cr = probe_res.headers.get("Content-Range", "")
+        if cr and "/" in cr:
+            total_size = int(cr.split("/")[-1])
+        else:
+            total_size = int(probe_res.headers.get("Content-Length", 0))
     except Exception as e:
         print(f"[Info] Probe Range header error: {e}")
         total_size = 0
@@ -560,17 +565,15 @@ def download_stream_turbo(stream_url, dest_path, task_id, start_pct=0, end_pct=1
 
         def fetch_range(offset, end):
             nonlocal downloaded, last_update
-            range_req = urllib.request.Request(
-                stream_url,
-                headers={
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                    "Range": f"bytes={offset}-{end}"
-                }
-            )
+            range_hdrs = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                "Range": f"bytes={offset}-{end}"
+            }
             for attempt in range(3):
                 try:
-                    with urllib.request.urlopen(range_req, timeout=20) as r:
-                        chunk_bytes = r.read()
+                    res = requests.get(stream_url, headers=range_hdrs, timeout=25)
+                    if res.status_code in (200, 206):
+                        chunk_bytes = res.content
                         with file_lock:
                             with open(dest_path, "r+b") as out_f:
                                 out_f.seek(offset)
@@ -584,7 +587,9 @@ def download_stream_turbo(stream_url, dest_path, task_id, start_pct=0, end_pct=1
                                 speed_bytes = downloaded / max(now - start_time, 0.001)
                                 speed_str = f"{speed_bytes / (1024 * 1024):.1f} MB/s" if speed_bytes > 1024 * 1024 else f"{speed_bytes / 1024:.0f} KB/s"
                                 update_task_state(task_id, percent=curr_pct, speed=speed_str, status="downloading")
-                    return True
+                        return True
+                    else:
+                        raise Exception(f"HTTP {res.status_code}")
                 except Exception as e:
                     if attempt == 2:
                         raise e
@@ -760,15 +765,23 @@ def download_youtube_via_rapidapi(task_id, vid, quality, title_hint):
                     "-movflags", "+faststart",
                     final_mp4
                 ]
-                res = subprocess.run(cmd, capture_output=True, timeout=300)
-                try: os.remove(temp_video)
-                except Exception: pass
-                try: os.remove(temp_audio)
-                except Exception: pass
-
-                if not os.path.exists(final_mp4):
-                    raise Exception("FFmpeg video/audio muxing failed.")
-                final_output = final_mp4
+                try:
+                    res = subprocess.run(cmd, capture_output=True, timeout=300)
+                    if os.path.exists(final_mp4) and os.path.getsize(final_mp4) > 100:
+                        final_output = final_mp4
+                    else:
+                        print("[Warning] FFmpeg output empty, using temp_video")
+                        final_output = temp_video
+                except Exception as fe:
+                    print(f"[Warning] FFmpeg mux error ({fe}), falling back to temp_video")
+                    final_output = temp_video
+                finally:
+                    if final_output == final_mp4 and os.path.exists(temp_video):
+                        try: os.remove(temp_video)
+                        except Exception: pass
+                    if os.path.exists(temp_audio):
+                        try: os.remove(temp_audio)
+                        except Exception: pass
             else:
                 final_output = temp_video
 
@@ -1134,7 +1147,27 @@ def run_download_task(task_id, url, quality, title_hint):
                 if success:
                     return
             except Exception as e:
-                print(f"[Warning] RapidAPI download failed: {e}, falling back to yt-dlp...")
+                print(f"[Warning] RapidAPI adaptive download failed: {e}")
+                # Fallback to direct progressive stream before attempting yt-dlp
+                try:
+                    yt_data = fetch_youtube_rapidapi(vid)
+                    prog_formats = [f for f in yt_data.get("formats", []) if f.get("url")]
+                    if prog_formats:
+                        sanitized_title = sanitize_filename(title_hint or yt_data.get("title") or "youtube_video")
+                        final_mp4 = os.path.join(DOWNLOADS_DIR, f"{task_id}_{sanitized_title}.mp4")
+                        download_stream_turbo(prog_formats[0]["url"], final_mp4, task_id, 10, 95)
+                        if os.path.exists(final_mp4) and os.path.getsize(final_mp4) > 100:
+                            update_task_state(
+                                task_id,
+                                status="completed",
+                                percent=100,
+                                filepath=final_mp4,
+                                filename=f"{sanitized_title}.mp4",
+                                speed="Done!"
+                            )
+                            return
+                except Exception as prog_e:
+                    print(f"[Warning] Progressive fallback failed: {prog_e}, falling back to yt-dlp...")
 
     # --- YT-DLP VIDEO & AUDIO ENGINE ---
     output_template = os.path.join(DOWNLOADS_DIR, f"{task_id}_{sanitized_title}.%(ext)s")
