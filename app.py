@@ -1637,6 +1637,22 @@ def admin_update_cookies():
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
+@app.route("/api/admin/debug-yt", methods=["GET"])
+def admin_debug_yt():
+    """Diagnostic endpoint to inspect exact YouTube download failure trace on production."""
+    secret = request.args.get("key", "").strip()
+    if secret != ADMIN_SECRET:
+        return jsonify({"error": "unauthorized"}), 403
+    vid = request.args.get("vid", "twRjS4N4qb4")
+    import traceback
+    try:
+        task_id = "dbg_" + uuid.uuid4().hex[:6]
+        success = download_youtube_via_rapidapi(task_id, vid, "best", "dbg_test")
+        task = get_task_state(task_id)
+        return jsonify({"success": success, "task": task})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e), "traceback": traceback.format_exc()}), 500
+
 @app.after_request
 def add_security_headers(response):
     """Enterprise security headers configuration."""
