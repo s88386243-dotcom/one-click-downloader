@@ -1,6 +1,8 @@
 import os
 import re
 import sys
+import html
+import hmac
 import time
 import json
 import uuid
@@ -150,7 +152,7 @@ def format_duration(seconds):
 def is_safe_url(url_string):
     """
     Validate URL to protect against SSRF (Server-Side Request Forgery)
-    and internal network probing.
+    across both IPv4 and IPv6 addresses.
     """
     try:
         parsed = urlparse(url_string)
@@ -164,27 +166,52 @@ def is_safe_url(url_string):
         hostname_lower = hostname.lower()
 
         # Block localhost and local loopback domains
-        if hostname_lower in ("localhost", "127.0.0.1", "0.0.0.0", "::1", "local"):
+        if hostname_lower in ("localhost", "127.0.0.1", "0.0.0.0", "::1", "::", "local") or hostname_lower.endswith(".local") or hostname_lower.endswith(".internal"):
             return False, "Localhost addresses are not allowed."
 
-        # Resolve hostname to check for private / internal IP ranges
+        # Resolve all IPv4 & IPv6 addresses and check against restricted ranges
         try:
-            ip = socket.gethostbyname(hostname)
-            ip_obj = ipaddress.ip_address(ip)
-            if (
-                ip_obj.is_private
-                or ip_obj.is_loopback
-                or ip_obj.is_link_local
-                or ip_obj.is_reserved
-                or ip_obj.is_multicast
-            ):
-                return False, "Private or internal network URLs are blocked for security."
+            addr_info = socket.getaddrinfo(hostname, None)
+            if not addr_info:
+                return False, "Host address could not be resolved."
+            for item in addr_info:
+                ip_str = item[4][0].split("%")[0]
+                ip_obj = ipaddress.ip_address(ip_str)
+                if (
+                    ip_obj.is_private
+                    or ip_obj.is_loopback
+                    or ip_obj.is_link_local
+                    or ip_obj.is_reserved
+                    or ip_obj.is_multicast
+                    or ip_obj.is_unspecified
+                ):
+                    return False, "Private or internal network URLs are blocked for security."
         except socket.gaierror:
             return False, "Host address could not be resolved."
 
         return True, None
     except Exception as e:
         return False, f"URL validation error: {str(e)}"
+
+def safe_http_get(url, headers=None, timeout=12, max_redirects=5):
+    """Perform HTTP GET while validating every redirect hop against SSRF."""
+    curr_url = url
+    for _ in range(max_redirects + 1):
+        safe, reason = is_safe_url(curr_url)
+        if not safe:
+            raise ValueError(reason or "Blocked unsafe redirect target")
+        resp = requests.get(curr_url, headers=headers, timeout=timeout, allow_redirects=False)
+        if resp.is_redirect or resp.is_permanent_redirect or resp.status_code in (301, 302, 303, 307, 308):
+            loc = resp.headers.get("Location")
+            if not loc:
+                return resp
+            if loc.startswith("/"):
+                p = urlparse(curr_url)
+                loc = f"{p.scheme}://{p.netloc}{loc}"
+            curr_url = loc
+            continue
+        return resp
+    raise ValueError("Too many redirects.")
 
 def detect_platform(url):
     """Detect source platform from URL."""
@@ -204,7 +231,8 @@ def detect_platform(url):
 def resolve_canonical_url(url):
     """
     Resolve shortened, share, or redirect URLs (e.g. facebook.com/share/r/,
-    fb.watch/, youtu.be/, instagram.com/share/) to their direct canonical media URLs.
+    fb.watch/, youtu.be/, instagram.com/share/) to their direct canonical media URLs
+    with per-hop SSRF validation.
     """
     try:
         url_l = (url or "").lower()
@@ -219,16 +247,16 @@ def resolve_canonical_url(url):
             ]
         )
         if needs_resolution:
-            req = urllib.request.Request(
+            resp = safe_http_get(
                 url,
                 headers={
                     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-                }
+                },
+                timeout=10
             )
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                final_url = resp.geturl()
-                if final_url and is_safe_url(final_url)[0]:
-                    return final_url
+            final_url = resp.url
+            if final_url and is_safe_url(final_url)[0]:
+                return final_url
     except Exception as e:
         print(f"[Info] Redirect resolution notice for {url[:50]}: {e}")
     return url
@@ -240,60 +268,60 @@ def fetch_opengraph_fallback(url):
     Extracts high-resolution og:image, og:video, and title tags directly.
     """
     try:
-        req = urllib.request.Request(
+        resp = safe_http_get(
             url,
             headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
                 "Accept-Language": "en-US,en;q=0.9"
-            }
+            },
+            timeout=12
         )
-        with urllib.request.urlopen(req, timeout=12) as response:
-            html = response.read().decode("utf-8", errors="ignore")
+        html_body = resp.text
 
-            og_img = re.search(r'<meta[^>]+property=[\'"]og:image[\'"][^>]+content=[\'"]([^\'"]+)[\'"]', html, re.I)
-            if not og_img:
-                og_img = re.search(r'<meta[^>]+content=[\'"]([^\'"]+)[\'"][^>]+property=[\'"]og:image[\'"]', html, re.I)
-            if not og_img:
-                og_img = re.search(r'<meta[^>]+name=[\'"]twitter:image[\'"][^>]+content=[\'"]([^\'"]+)[\'"]', html, re.I)
+        og_img = re.search(r'<meta[^>]+property=[\'"]og:image[\'"][^>]+content=[\'"]([^\'"]+)[\'"]', html_body, re.I)
+        if not og_img:
+            og_img = re.search(r'<meta[^>]+content=[\'"]([^\'"]+)[\'"][^>]+property=[\'"]og:image[\'"]', html_body, re.I)
+        if not og_img:
+            og_img = re.search(r'<meta[^>]+name=[\'"]twitter:image[\'"][^>]+content=[\'"]([^\'"]+)[\'"]', html_body, re.I)
 
-            og_vid = re.search(r'<meta[^>]+property=[\'"]og:video[\'"][^>]+content=[\'"]([^\'"]+)[\'"]', html, re.I)
-            if not og_vid:
-                og_vid = re.search(r'<meta[^>]+content=[\'"]([^\'"]+)[\'"][^>]+property=[\'"]og:video[\'"]', html, re.I)
+        og_vid = re.search(r'<meta[^>]+property=[\'"]og:video[\'"][^>]+content=[\'"]([^\'"]+)[\'"]', html_body, re.I)
+        if not og_vid:
+            og_vid = re.search(r'<meta[^>]+content=[\'"]([^\'"]+)[\'"][^>]+property=[\'"]og:video[\'"]', html_body, re.I)
 
-            og_title = re.search(r'<meta[^>]+property=[\'"]og:title[\'"][^>]+content=[\'"]([^\'"]+)[\'"]', html, re.I)
-            if not og_title:
-                og_title = re.search(r'<title>([^<]+)</title>', html, re.I)
+        og_title = re.search(r'<meta[^>]+property=[\'"]og:title[\'"][^>]+content=[\'"]([^\'"]+)[\'"]', html_body, re.I)
+        if not og_title:
+            og_title = re.search(r'<title>([^<]+)</title>', html_body, re.I)
 
-            title_text = (og_title.group(1).strip() if og_title else "Social Media Post").replace("&amp;", "&").replace("&quot;", '"')
-            img_url = (og_img.group(1).replace("&amp;", "&") if og_img else None)
-            vid_url = (og_vid.group(1).replace("&amp;", "&") if og_vid else None)
+        title_text = html.unescape(og_title.group(1).strip()) if og_title else "Social Media Post"
+        img_url = html.unescape(og_img.group(1)) if og_img else None
+        vid_url = html.unescape(og_vid.group(1)) if og_vid else None
 
-            if vid_url:
-                return {
-                    "title": title_text,
-                    "thumbnail": img_url or "",
-                    "formats": [{
-                        "format_id": "direct_mp4",
-                        "url": vid_url,
-                        "ext": "mp4",
-                        "vcodec": "avc1",
-                        "acodec": "mp4a",
-                        "height": 1080
-                    }],
-                    "duration": None,
-                    "is_photo": False
-                }
-            elif img_url:
-                return {
-                    "title": title_text,
-                    "thumbnail": img_url,
-                    "thumbnails": [{"url": img_url, "width": 1080, "height": 1080}],
-                    "formats": [],
-                    "duration": None,
-                    "is_photo": True,
-                    "url": img_url
-                }
+        if vid_url:
+            return {
+                "title": title_text,
+                "thumbnail": img_url or "",
+                "formats": [{
+                    "format_id": "direct_mp4",
+                    "url": vid_url,
+                    "ext": "mp4",
+                    "vcodec": "avc1",
+                    "acodec": "mp4a",
+                    "height": 1080
+                }],
+                "duration": None,
+                "is_photo": False
+            }
+        elif img_url:
+            return {
+                "title": title_text,
+                "thumbnail": img_url,
+                "thumbnails": [{"url": img_url, "width": 1080, "height": 1080}],
+                "formats": [],
+                "duration": None,
+                "is_photo": True,
+                "url": img_url
+            }
     except Exception as e:
         print(f"[Info] OpenGraph fallback notice: {e}")
     return None
@@ -354,6 +382,8 @@ def cleanup_old_files():
             for directory in [DOWNLOADS_DIR, TASKS_DIR]:
                 if os.path.exists(directory):
                     for f in os.listdir(directory):
+                        if f in (".gitkeep", ".update.lock"):
+                            continue
                         f_path = os.path.join(directory, f)
                         if os.path.isfile(f_path):
                             if now - os.path.getmtime(f_path) > 900:  # 15 minutes
@@ -1350,9 +1380,9 @@ def run_download_task(task_id, url, quality, title_hint):
         # Locate generated file
         target_file = None
         for f in os.listdir(DOWNLOADS_DIR):
-            if f.startswith(task_id):
+            if f.startswith(task_id) and "_temp_" not in f and not f.endswith((".json", ".part", ".ytdl", ".tmp")):
                 candidate = os.path.join(DOWNLOADS_DIR, f)
-                if os.path.isfile(candidate) and not f.endswith(".json"):
+                if os.path.isfile(candidate):
                     target_file = candidate
                     break
 
@@ -1405,6 +1435,7 @@ def start_download():
     if not is_safe:
         return jsonify({"success": False, "error": err_reason or "Invalid URL entered."}), 400
 
+    url = resolve_canonical_url(url)
     task_id = uuid.uuid4().hex[:12]
 
     # Pre-initialize task state on disk immediately before returning
@@ -1438,7 +1469,7 @@ def check_status(task_id):
     if not task:
         # Check if file has already completed and is in downloads directory
         for f in os.listdir(DOWNLOADS_DIR):
-            if f.startswith(task_id) and not f.endswith(".json"):
+            if f.startswith(task_id) and "_temp_" not in f and not f.endswith((".json", ".part", ".ytdl", ".tmp")):
                 return jsonify({
                     "status": "completed",
                     "percent": 100,
@@ -1472,7 +1503,7 @@ def download_file(task_id):
     else:
         # Fallback file discovery in DOWNLOADS_DIR
         for f in os.listdir(DOWNLOADS_DIR):
-            if f.startswith(task_id) and not f.endswith(".json"):
+            if f.startswith(task_id) and "_temp_" not in f and not f.endswith((".json", ".part", ".ytdl", ".tmp")):
                 candidate = os.path.join(DOWNLOADS_DIR, f)
                 if os.path.isfile(candidate):
                     target_file = candidate
@@ -1508,13 +1539,39 @@ def download_file(task_id):
     )
 
 # --- Admin Engine Health & Cookie Manager ---
-ADMIN_SECRET = os.environ.get("ADMIN_SECRET", "admin888")
+ADMIN_SECRET = (os.environ.get("ADMIN_SECRET") or "").strip() or "admin888"
 
 @app.route("/admin", methods=["GET"])
 def admin_panel():
     """Lightweight admin dashboard to monitor engine health and update YouTube and Instagram cookies on the fly."""
     key = request.args.get("key", "").strip()
-    is_authenticated = (key == ADMIN_SECRET)
+    is_authenticated = bool(key) and hmac.compare_digest(key, ADMIN_SECRET)
+    safe_key = html.escape(key, quote=True)
+
+    if not is_authenticated:
+        return """<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Login - One Click Downloader</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+        .login-box { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 28px; width: 340px; text-align: center; }
+        h2 { color: #38bdf8; margin-top: 0; font-size: 20px; }
+        input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; margin: 12px 0; font-size: 14px; }
+        button { width: 100%; background: #2563eb; color: #fff; border: none; padding: 10px; border-radius: 6px; font-weight: 600; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <form class="login-box" method="GET" action="/admin">
+        <h2>🔐 Admin Panel</h2>
+        <p style="font-size:13px; color:#94a3b8;">Enter Admin PIN to manage engine settings & cookies.</p>
+        <input type="password" name="key" placeholder="Admin Secret PIN" required />
+        <button type="submit">Unlock Dashboard</button>
+    </form>
+</body>
+</html>""", 200
     
     cookie_path = os.path.join(BASE_DIR, "cookies.txt")
     has_cookies = os.path.isfile(cookie_path) and os.path.getsize(cookie_path) > 10
@@ -1531,7 +1588,7 @@ def admin_panel():
 
     ytdlp_ver = getattr(yt_dlp, "__version__", "Unknown")
 
-    html = f"""<!DOCTYPE html>
+    admin_html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -1583,7 +1640,7 @@ def admin_panel():
             <p style="font-size: 13px; color: #94a3b8; margin: 4px 0 12px;">Instagram Stories 24-ghante ke liye private hoti hain aur Meta inke liye login session maangta hai. Apne dummy ya personal account ka <code>sessionid</code> yahan paste karein. Iske baad aapki website par har user bina login kiye saari Stories download kar sakega!</p>
             <form method="POST" action="/api/admin/update-instagram-session">
                 <label style="font-size:12px; color:#94a3b8;">Admin Secret PIN:</label>
-                <input type="password" name="admin_secret" value="{key}" placeholder="Enter admin PIN (default: admin888)" style="margin-bottom: 10px;">
+                <input type="password" name="admin_secret" value="{safe_key}" placeholder="Enter admin PIN" style="margin-bottom: 10px;">
                 <label style="font-size:12px; color:#94a3b8;">Instagram sessionid value:</label>
                 <input type="text" name="instagram_session" placeholder="e.g. 67891234567%3Abc987xyz... (or sessionid=...)" style="margin-bottom: 10px;">
                 <button type="submit" style="background:#e1306c;">🔓 Unlock Instagram Stories For All Users</button>
@@ -1601,7 +1658,7 @@ def admin_panel():
             <p style="font-size: 13px; color: #94a3b8; margin: 4px 0 12px;">Paste full Netscape format cookies here for YouTube, Instagram, or Facebook.</p>
             <form method="POST" action="/api/admin/update-cookies">
                 <label style="font-size:12px; color:#94a3b8;">Admin Secret PIN:</label>
-                <input type="password" name="admin_secret" value="{key}" placeholder="Enter admin PIN (default: admin888)" style="margin-bottom: 10px;">
+                <input type="password" name="admin_secret" value="{safe_key}" placeholder="Enter admin PIN" style="margin-bottom: 10px;">
                 <label style="font-size:12px; color:#94a3b8;">Paste Netscape Cookie File Content:</label>
                 <textarea name="cookies_content" placeholder="# Netscape HTTP Cookie File&#10;.youtube.com\tTRUE\t/\tTRUE...&#10;.instagram.com\tTRUE\t/\tTRUE..."></textarea>
                 <button type="submit">💾 Save & Activate Cookies</button>
@@ -1614,13 +1671,13 @@ def admin_panel():
     </div>
 </body>
 </html>"""
-    return html
+    return admin_html
 
 @app.route("/api/admin/update-instagram-session", methods=["POST"])
 def admin_update_instagram_session():
     """Instantly save Instagram session ID and activate Story downloads."""
     secret = request.form.get("admin_secret", "").strip() or (request.json or {}).get("admin_secret", "").strip()
-    if secret != ADMIN_SECRET:
+    if not secret or not hmac.compare_digest(secret, ADMIN_SECRET):
         return jsonify({"success": False, "error": "Unauthorized: Invalid admin secret PIN"}), 403
 
     session_val = request.form.get("instagram_session", "").strip() or (request.json or {}).get("instagram_session", "").strip()
@@ -1628,11 +1685,12 @@ def admin_update_instagram_session():
         return jsonify({"success": False, "error": "Instagram sessionid cannot be empty"}), 400
 
     success = add_instagram_session_cookie(session_val)
+    safe_secret = html.escape(secret, quote=True)
     if success:
         return f"""<body style="background:#0f172a;color:#34d399;font-family:sans-serif;padding:40px;text-align:center;">
             <h2>🎉 Instagram Stories Unlocked Successfully!</h2>
             <p style="color:#94a3b8;">Your Instagram session has been formatted and saved to cookies.txt. All users can now download Instagram Stories on the site!</p>
-            <a href="/admin?key={secret}" style="color:#38bdf8;text-decoration:none;">⬅ Back to Admin</a>
+            <a href="/admin?key={safe_secret}" style="color:#38bdf8;text-decoration:none;">⬅ Back to Admin</a>
         </body>"""
     return jsonify({"success": False, "error": "Could not write cookies"}), 500
 
@@ -1640,7 +1698,7 @@ def admin_update_instagram_session():
 def admin_update_cookies():
     """Instantly save updated cookies without redeployment."""
     secret = request.form.get("admin_secret", "").strip() or (request.json or {}).get("admin_secret", "").strip()
-    if secret != ADMIN_SECRET:
+    if not secret or not hmac.compare_digest(secret, ADMIN_SECRET):
         return jsonify({"success": False, "error": "Unauthorized: Invalid admin secret PIN"}), 403
 
     content = request.form.get("cookies_content", "").strip() or (request.json or {}).get("cookies_content", "").strip()
@@ -1648,13 +1706,14 @@ def admin_update_cookies():
         return jsonify({"success": False, "error": "Cookie content cannot be empty"}), 400
 
     cookie_path = os.path.join(BASE_DIR, "cookies.txt")
+    safe_secret = html.escape(secret, quote=True)
     try:
         with open(cookie_path, "w", encoding="utf-8") as f:
             f.write(content)
-        return """<body style="background:#0f172a;color:#34d399;font-family:sans-serif;padding:40px;text-align:center;">
+        return f"""<body style="background:#0f172a;color:#34d399;font-family:sans-serif;padding:40px;text-align:center;">
             <h2>✅ Cookies updated successfully!</h2>
             <p style="color:#94a3b8;">Fresh cookies have been saved to disk and activated.</p>
-            <a href="/admin?key=""" + secret + """" style="color:#38bdf8;text-decoration:none;">⬅ Back to Admin</a>
+            <a href="/admin?key={safe_secret}" style="color:#38bdf8;text-decoration:none;">⬅ Back to Admin</a>
         </body>"""
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
@@ -1663,7 +1722,7 @@ def admin_update_cookies():
 def admin_debug_yt():
     """Diagnostic endpoint to inspect exact YouTube download failure trace on production."""
     secret = request.args.get("key", "").strip()
-    if secret != ADMIN_SECRET:
+    if not secret or not hmac.compare_digest(secret, ADMIN_SECRET):
         return jsonify({"error": "unauthorized"}), 403
     vid = request.args.get("vid", "twRjS4N4qb4")
     import traceback
@@ -1686,13 +1745,13 @@ def add_security_headers(response):
 
     csp_policy = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdnjs.cloudflare.com https://*.monetag.com https://*.alwingulla.com https://*.3nbf4.com https://3nbf4.com https://*.quge5.com https://quge5.com https://*.nap5k.com https://nap5k.com; "
-        "worker-src 'self' blob: https: https://*.3nbf4.com https://*.quge5.com https://*.nap5k.com; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https:; "
+        "worker-src 'self' blob: https:; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; "
         "font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com; "
         "img-src 'self' data: https:; "
-        "connect-src 'self' https: https://*.3nbf4.com https://*.monetag.com https://*.quge5.com https://*.nap5k.com; "
-        "frame-src 'self' https: https://*.quge5.com https://*.nap5k.com; "
+        "connect-src 'self' https:; "
+        "frame-src 'self' https:; "
         "object-src 'none'; "
         "base-uri 'self';"
     )

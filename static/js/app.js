@@ -251,13 +251,29 @@ document.addEventListener("DOMContentLoaded", () => {
             const isImage = q.ext === "jpg" || q.ext === "png" || q.ext === "jpeg" || q.id.startsWith("photo");
             const iconClass = isAudio ? "fa-solid fa-music" : (isImage ? "fa-solid fa-image" : "fa-solid fa-video");
 
-            opt.innerHTML = `
-                <div class="quality-header">
-                    <span class="quality-name"><i class="${iconClass}"></i> ${q.label}</span>
-                    <span class="quality-badge">${q.badge}</span>
-                </div>
-                <span class="quality-desc">${q.desc}</span>
-            `;
+            const qHeader = document.createElement("div");
+            qHeader.className = "quality-header";
+
+            const qName = document.createElement("span");
+            qName.className = "quality-name";
+            const qIcon = document.createElement("i");
+            qIcon.className = iconClass;
+            qName.appendChild(qIcon);
+            qName.appendChild(document.createTextNode(" " + (q.label || "")));
+
+            const qBadge = document.createElement("span");
+            qBadge.className = "quality-badge";
+            qBadge.textContent = q.badge || "";
+
+            qHeader.appendChild(qName);
+            qHeader.appendChild(qBadge);
+
+            const qDesc = document.createElement("span");
+            qDesc.className = "quality-desc";
+            qDesc.textContent = q.desc || "";
+
+            opt.appendChild(qHeader);
+            opt.appendChild(qDesc);
 
             opt.addEventListener("click", () => {
                 document.querySelectorAll(".quality-option").forEach(el => el.classList.remove("selected"));
@@ -307,9 +323,18 @@ document.addEventListener("DOMContentLoaded", () => {
             a.href = directUrl;
             a.download = safeName;
             a.target = "_blank";
+            a.rel = "noopener";
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
+
+            saveToHistory({
+                url: currentVideoData.url,
+                title: currentVideoData.title,
+                thumbnail: currentVideoData.thumbnail,
+                platform: currentVideoData.platform,
+                date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            });
 
             showToast("Direct download shuru ho gaya!");
             return;
@@ -412,6 +437,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
                     // Show fallback download link
                     directDownloadLink.href = downloadUrl;
+                    directDownloadLink.removeAttribute("target");
+                    directDownloadLink.removeAttribute("download");
                     downloadReadyBox.style.display = "flex";
 
                     // Save to history
@@ -463,13 +490,31 @@ document.addEventListener("DOMContentLoaded", () => {
         hist.forEach(h => {
             const div = document.createElement("div");
             div.className = "history-item";
-            div.innerHTML = `
-                <img src="${h.thumbnail || 'https://placehold.co/60x45'}" alt="Thumb" />
-                <div class="history-item-meta">
-                    <div class="history-item-title" title="${h.title}">${h.title}</div>
-                    <div class="history-item-date">${h.platform.toUpperCase()} • ${h.date}</div>
-                </div>
-            `;
+
+            const img = document.createElement("img");
+            const safeThumb = (h.thumbnail && (h.thumbnail.startsWith("https://") || h.thumbnail.startsWith("http://")))
+                ? h.thumbnail
+                : "https://placehold.co/60x45";
+            img.src = safeThumb;
+            img.alt = "Thumb";
+
+            const meta = document.createElement("div");
+            meta.className = "history-item-meta";
+
+            const titleEl = document.createElement("div");
+            titleEl.className = "history-item-title";
+            titleEl.title = h.title || "Media";
+            titleEl.textContent = h.title || "Media";
+
+            const dateEl = document.createElement("div");
+            dateEl.className = "history-item-date";
+            dateEl.textContent = `${(h.platform || "media").toUpperCase()} • ${h.date || ""}`;
+
+            meta.appendChild(titleEl);
+            meta.appendChild(dateEl);
+            div.appendChild(img);
+            div.appendChild(meta);
+
             div.style.cursor = "pointer";
             div.addEventListener("click", () => {
                 urlInput.value = h.url;
