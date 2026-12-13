@@ -398,18 +398,28 @@ def cleanup_old_files():
 cleanup_thread = threading.Thread(target=cleanup_old_files, daemon=True)
 cleanup_thread.start()
 
-# --- 24/7 Keep-Alive Daemon to Prevent Antideploy Idle Sleep & PingGuardBot 8s Timeouts ---
+# --- 24/7 Keep-Alive Daemon to Prevent Idle Sleep ---
+def get_site_url():
+    """Resolve active canonical public URL across Render, Hugging Face Spaces, or custom domains."""
+    explicit = (os.environ.get("SITE_URL") or "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    render_url = (os.environ.get("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+    if render_url:
+        return render_url
+    space_host = (os.environ.get("SPACE_HOST") or "").strip()
+    if space_host:
+        return f"https://{space_host}"
+    return "https://one-click-downloader.onrender.com"
+
 def keep_alive_daemon():
     """
-    Antideploy free containers sleep after 15 minutes of inactivity, causing
-    cold-start delays of 10-20 seconds that trigger PingGuardBot's 8s timeout alert.
+    Free cloud containers sleep after 15 minutes of inactivity.
     This background daemon pings the health endpoint every 4 minutes to keep
-    the container permanently warm, awake, and 100% responsive.
+    the container warm and responsive.
     """
     time.sleep(30)  # Wait 30s after boot
-    space_host = (os.environ.get("SPACE_HOST") or "").strip()
-    default_url = f"https://{space_host}" if space_host else "https://one-click-downloader.antideploy.app"
-    app_url = (os.environ.get("SITE_URL") or "").strip() or default_url
+    app_url = get_site_url()
     while True:
         try:
             req = urllib.request.Request(
@@ -462,7 +472,7 @@ def health_check():
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", site_url=get_site_url())
 
 @app.route("/download-app")
 @app.route("/app.apk")
@@ -481,11 +491,23 @@ def serve_service_worker():
 
 @app.route("/robots.txt")
 def serve_robots():
-    return send_file(os.path.join(BASE_DIR, "robots.txt"), mimetype="text/plain")
+    site_url = get_site_url()
+    txt = f"User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /downloads/\n\nSitemap: {site_url}/sitemap.xml\n"
+    return app.response_class(txt, mimetype="text/plain")
 
 @app.route("/sitemap.xml")
 def serve_sitemap():
-    return send_file(os.path.join(BASE_DIR, "sitemap.xml"), mimetype="application/xml")
+    site_url = get_site_url()
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>{site_url}/</loc>
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>"""
+    return app.response_class(xml, mimetype="application/xml")
 
 @app.route("/app-ads.txt")
 def serve_app_ads():
@@ -978,6 +1000,8 @@ def get_video_info():
                 prog_direct = next((f.get("url") for f in prog if f.get("url")), None)
                 prog_720_url = next((f.get("url") for f in prog if "720" in f.get("qualityLabel", "") and f.get("url")), None)
                 prog_360_url = next((f.get("url") for f in prog if "360" in f.get("qualityLabel", "") and f.get("url")), None) or prog_direct
+                best_audio_track = select_best_audio_stream(adapt)
+                direct_audio_url = best_audio_track.get("url") if best_audio_track else None
 
                 quality_options = []
                 # Direct instant download options (bypasses datacenter bot blocks)
@@ -1005,6 +1029,15 @@ def get_video_info():
                     "desc": "Mobile Friendly",
                     "direct_url": prog_360_url
                 })
+                if direct_audio_url:
+                    quality_options.append({
+                        "id": "audio_direct",
+                        "label": "Fast Original Audio (M4A)",
+                        "ext": "m4a",
+                        "badge": "Instant Audio",
+                        "desc": "Original Language Direct Audio",
+                        "direct_url": direct_audio_url
+                    })
                 quality_options.append({"id": "mp3", "label": "Audio Only (MP3)", "ext": "mp3", "badge": "MP3 Audio", "desc": "High Quality 192k"})
 
                 return jsonify({
@@ -1410,11 +1443,15 @@ def run_download_task(task_id, url, quality, title_hint):
             )
     except Exception as e:
         err_msg = str(e)
-        clean_hint = re.sub(r'ERROR:\s*\[.*?\]\s*', '', err_msg.strip().splitlines()[-1] if err_msg else "").strip()
+        if "sign in to confirm" in err_msg.lower() or "bot" in err_msg.lower():
+            friendly_err = "YouTube ne server HD merge par check lagaya hai. Kripya upar 'Fast Direct MP4 (Instant ⚡)' ya 'Fast Original Audio' chunein — wo bina error ke turant download hoga!"
+        else:
+            clean_hint = re.sub(r'ERROR:\s*\[.*?\]\s*', '', err_msg.strip().splitlines()[-1] if err_msg else "").strip()
+            friendly_err = f"Download failed: {clean_hint[:120]}"
         update_task_state(
             task_id,
             status="error",
-            error=f"Download failed: {clean_hint[:120]}"
+            error=friendly_err
         )
 
 @app.route("/api/download/start", methods=["POST"])

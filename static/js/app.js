@@ -243,11 +243,12 @@ document.addEventListener("DOMContentLoaded", () => {
             const opt = document.createElement("div");
             opt.className = `quality-option ${idx === 0 ? "selected" : ""}`;
             opt.dataset.id = q.id;
+            opt.dataset.ext = q.ext || "mp4";
             if (q.direct_url) {
                 opt.dataset.directUrl = q.direct_url;
             }
 
-            const isAudio = q.ext === "mp3";
+            const isAudio = q.ext === "mp3" || q.ext === "m4a";
             const isImage = q.ext === "jpg" || q.ext === "png" || q.ext === "jpeg" || q.id.startsWith("photo");
             const iconClass = isAudio ? "fa-solid fa-music" : (isImage ? "fa-solid fa-image" : "fa-solid fa-video");
 
@@ -313,7 +314,8 @@ document.addEventListener("DOMContentLoaded", () => {
             progressEta.innerHTML = '<i class="fa-solid fa-check"></i> Complete';
 
             directDownloadLink.href = directUrl;
-            const safeName = (currentVideoData.title || "video").replace(/[\\/:*?"<>|]/g, "_") + ".mp4";
+            const ext = selectedOpt && selectedOpt.dataset.ext ? selectedOpt.dataset.ext : "mp4";
+            const safeName = (currentVideoData.title || "video").replace(/[\\/:*?"<>|]/g, "_") + "." + ext;
             directDownloadLink.setAttribute("download", safeName);
             directDownloadLink.setAttribute("target", "_blank");
             downloadReadyBox.style.display = "flex";

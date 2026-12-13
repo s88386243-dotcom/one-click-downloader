@@ -36,5 +36,5 @@ ENV HOME=/home/user \
 
 EXPOSE 5000
 
-# Start production server dynamically binding to PORT (5000 default for HF app_port)
-CMD ["sh", "-c", "gunicorn app:app --workers 2 --threads 4 --timeout 180 --bind 0.0.0.0:${PORT:-5000}"]
+# Start production server with 1 worker + 6 threads (fits 512MB Free Render RAM cleanly)
+CMD ["sh", "-c", "gunicorn app:app --workers 1 --threads 6 --timeout 180 --bind 0.0.0.0:${PORT:-5000}"]
