@@ -407,7 +407,9 @@ def keep_alive_daemon():
     the container permanently warm, awake, and 100% responsive.
     """
     time.sleep(30)  # Wait 30s after boot
-    app_url = os.environ.get("SITE_URL", "https://one-click-downloader.antideploy.app")
+    space_host = (os.environ.get("SPACE_HOST") or "").strip()
+    default_url = f"https://{space_host}" if space_host else "https://one-click-downloader.antideploy.app"
+    app_url = (os.environ.get("SITE_URL") or "").strip() or default_url
     while True:
         try:
             req = urllib.request.Request(
@@ -436,8 +438,11 @@ def auto_update_ytdlp_daemon():
                 continue
             with open(lock_file, "w") as f:
                 f.write(str(now))
+            pip_cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp", "yt-dlp-ejs", "--no-cache-dir"]
+            if hasattr(os, "geteuid") and os.geteuid() != 0:
+                pip_cmd.insert(4, "--user")
             subprocess.run(
-                [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp", "yt-dlp-ejs", "--no-cache-dir"],
+                pip_cmd,
                 capture_output=True,
                 text=True,
                 timeout=180
@@ -1737,12 +1742,15 @@ def admin_debug_yt():
 @app.after_request
 def add_security_headers(response):
     """Enterprise security headers configuration."""
+    is_hf_space = bool((os.environ.get("SPACE_HOST") or "").strip())
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    if not is_hf_space:
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains; preload"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
 
+    frame_ancestors = "frame-ancestors 'self' https://huggingface.co https://*.hf.space; " if is_hf_space else ""
     csp_policy = (
         "default-src 'self'; "
         "script-src 'self' 'unsafe-inline' 'unsafe-eval' https:; "
@@ -1752,6 +1760,7 @@ def add_security_headers(response):
         "img-src 'self' data: https:; "
         "connect-src 'self' https:; "
         "frame-src 'self' https:; "
+        f"{frame_ancestors}"
         "object-src 'none'; "
         "base-uri 'self';"
     )

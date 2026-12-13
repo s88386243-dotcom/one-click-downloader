@@ -1,3 +1,13 @@
+---
+title: One Click Downloader
+emoji: ⚡
+colorFrom: indigo
+colorTo: purple
+sdk: docker
+app_port: 5000
+pinned: false
+---
+
 # ⚡ One Click Downloader
 
 **One Click Downloader** ek modern, fast aur user-friendly web application hai jisme aap **Instagram Reels**, **Facebook Videos**, aur **YouTube Videos / Shorts** ka link paste karke **1-Click** me High Quality (1080p, 720p, MP3) me download kar sakte hain.
