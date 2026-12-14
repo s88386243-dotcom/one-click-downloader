@@ -41,12 +41,16 @@
     padding: 0;
 }
 
+html, body {
+    overflow-x: hidden;
+    max-width: 100%;
+}
+
 body {
     background-color: var(--bg-primary);
     color: var(--text-primary);
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     min-height: 100vh;
-    overflow-x: hidden;
     position: relative;
     line-height: 1.6;
 }
@@ -185,6 +189,119 @@ body {
 .btn-ghost:hover {
     background: var(--bg-surface-elevated);
     border-color: rgba(255, 255, 255, 0.2);
+}
+
+.nav-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.nav-apk-btn {
+    background: var(--accent-gradient);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    text-decoration: none;
+    padding: 7px 14px;
+    border-radius: 9999px;
+    font-size: 0.85rem;
+    font-weight: 700;
+    box-shadow: 0 4px 15px rgba(99, 102, 241, 0.35);
+    white-space: nowrap;
+    transition: transform 0.2s ease;
+}
+
+.nav-apk-btn:hover {
+    transform: translateY(-1px);
+}
+
+.nav-support-btn {
+    text-decoration: none;
+    color: #38bdf8;
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    padding: 7px 14px;
+    font-size: 0.85rem;
+    background: rgba(56, 189, 248, 0.08);
+    white-space: nowrap;
+}
+
+.nav-history-btn {
+    white-space: nowrap;
+}
+
+/* Android Showcase Section */
+.android-showcase-section {
+    margin: 36px auto 20px auto;
+    max-width: 900px;
+    width: 100%;
+}
+
+.android-showcase-card {
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.12) 0%, rgba(16, 185, 129, 0.12) 100%);
+    border: 1px solid rgba(99, 102, 241, 0.3);
+    border-radius: 20px;
+    padding: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 20px;
+    backdrop-filter: blur(10px);
+}
+
+.android-showcase-info {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex: 1;
+    min-width: 240px;
+}
+
+.android-showcase-icon {
+    width: 56px;
+    height: 56px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    font-size: 1.8rem;
+    flex-shrink: 0;
+    box-shadow: 0 8px 24px rgba(16, 185, 129, 0.35);
+}
+
+.android-showcase-title {
+    font-size: 1.2rem;
+    font-weight: 800;
+    color: #ffffff;
+    margin: 0 0 6px 0;
+}
+
+.android-showcase-desc {
+    font-size: 0.88rem;
+    color: #94a3b8;
+    margin: 0;
+    line-height: 1.45;
+}
+
+.android-showcase-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+    color: #ffffff;
+    text-decoration: none;
+    padding: 13px 24px;
+    border-radius: 12px;
+    font-weight: 700;
+    font-size: 0.95rem;
+    box-shadow: 0 8px 25px rgba(99, 102, 241, 0.4);
+    white-space: nowrap;
 }
 
 /* Main Container */
@@ -1120,32 +1237,170 @@ body {
     color: rgba(255, 255, 255, 0.3);
 }
 
-/* Responsive adjustments */
+/* Responsive adjustments - Desktop-grade proportional layout on Android & Mobile */
 @media (max-width: 768px) {
+    .hide-sm { display: none; }
+    .nav-container {
+        padding: 10px 12px;
+        gap: 8px;
+    }
+    .logo {
+        gap: 8px;
+        flex-shrink: 0;
+    }
+    .logo-icon {
+        width: 34px;
+        height: 34px;
+        font-size: 1rem;
+        border-radius: 10px;
+    }
+    .logo-title {
+        font-size: 1rem;
+    }
+    .logo-subtitle {
+        font-size: 0.52rem;
+        letter-spacing: 1.2px;
+    }
     .nav-platforms { display: none; }
-    .hero-title { font-size: 2.2rem; }
+    .nav-actions {
+        gap: 5px;
+    }
+    .nav-apk-btn,
+    .nav-support-btn,
+    .nav-history-btn {
+        padding: 6px 9px;
+        font-size: 0.74rem;
+        gap: 4px;
+    }
+    .main-wrapper {
+        padding: 20px 12px 54px;
+    }
+    .hero-section {
+        margin-bottom: 22px;
+    }
+    .badge-pill {
+        font-size: 0.74rem;
+        padding: 5px 12px;
+        margin-bottom: 12px;
+    }
+    .hero-title {
+        font-size: 2rem;
+        margin-bottom: 10px;
+    }
+    .hero-subtitle {
+        font-size: 0.92rem;
+        margin-bottom: 16px;
+        line-height: 1.5;
+    }
+    .platforms-ribbon {
+        gap: 6px;
+    }
+    .platform-chip {
+        padding: 6px 10px;
+        font-size: 0.73rem;
+        gap: 5px;
+    }
+    .downloader-container {
+        margin-bottom: 36px;
+    }
+    .downloader-card {
+        padding: 14px;
+        border-radius: 16px;
+    }
+    /* Keep [Icon + URL Input + Paste] cleanly on Row 1, Fetch Video full-width on Row 2 */
     .input-group {
-        flex-direction: column;
-        align-items: stretch;
-        padding: 12px;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        padding: 8px 10px;
+        gap: 6px;
+    }
+    .input-icon-box {
+        width: 22px;
+        font-size: 1rem;
+        flex-shrink: 0;
+    }
+    #videoUrlInput {
+        flex: 1;
+        min-width: 0;
+        font-size: 0.92rem;
+        padding: 8px 2px;
+    }
+    #videoUrlInput::placeholder {
+        font-size: 0.82rem;
     }
     .input-actions {
-        justify-content: flex-end;
-        margin-top: 4px;
+        flex-shrink: 0;
+        margin-top: 0;
+        gap: 4px;
     }
-    .btn-primary {
+    .action-btn {
+        padding: 7px 9px;
+        font-size: 0.78rem;
+    }
+    #fetchBtn.btn-primary {
         width: 100%;
-        margin-top: 8px;
+        flex-basis: 100%;
+        margin-top: 4px;
+        padding: 12px 18px;
+        font-size: 0.95rem;
     }
+    .result-card {
+        padding: 14px;
+        margin-top: 16px;
+    }
+    /* Keep preview horizontal like desktop compact view */
     .video-preview-header {
-        flex-direction: column;
+        flex-direction: row;
+        align-items: center;
+        gap: 12px;
+        padding-bottom: 14px;
+        margin-bottom: 14px;
     }
     .thumbnail-wrapper {
-        width: 100%;
-        height: 180px;
+        width: 112px;
+        height: 78px;
+        border-radius: 10px;
     }
+    .thumb-platform {
+        width: 28px;
+        height: 28px;
+        font-size: 0.7rem;
+    }
+    .video-meta {
+        min-width: 0;
+        gap: 4px;
+    }
+    .video-title {
+        font-size: 0.96rem;
+        line-height: 1.3;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+    /* Clean 2-column quality grid on Android phones */
     .qualities-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+    .quality-option {
+        padding: 10px;
+        border-radius: 12px;
+    }
+    .quality-header {
+        flex-wrap: wrap;
+        gap: 4px;
+    }
+    .quality-name {
+        font-size: 0.82rem;
+        line-height: 1.25;
+    }
+    .quality-badge {
+        font-size: 0.65rem;
+    }
+    .quality-desc {
+        font-size: 0.72rem;
     }
     .download-action-bar {
         justify-content: stretch;
@@ -1153,6 +1408,72 @@ body {
     .btn-download {
         width: 100%;
         justify-content: center;
+        padding: 13px 20px;
+        font-size: 1rem;
+    }
+    .features-title {
+        font-size: 1.45rem;
+        margin-bottom: 18px;
+    }
+    .features-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+    .feature-card {
+        padding: 14px;
+    }
+    .feature-icon {
+        width: 38px;
+        height: 38px;
+        font-size: 1rem;
+        margin-bottom: 10px;
+    }
+    .feature-card h3 {
+        font-size: 0.95rem;
+    }
+    .feature-card p {
+        font-size: 0.78rem;
+    }
+    .steps-grid {
+        grid-template-columns: 1fr;
+        gap: 12px;
+    }
+    .step-card {
+        padding: 18px 16px;
+    }
+    .android-showcase-card {
+        padding: 18px;
+        flex-direction: column;
+        align-items: stretch;
+        text-align: left;
+    }
+    .android-showcase-cta,
+    .android-showcase-btn {
+        width: 100%;
+    }
+    .developer-card-pill {
+        max-width: 100%;
+        padding: 10px 16px 10px 10px;
+        gap: 10px;
+    }
+    .dev-full-name-animated {
+        font-size: 0.98rem;
+    }
+    .telegram-report-pill {
+        max-width: 100%;
+        font-size: 0.78rem;
+        padding: 8px 14px;
+    }
+}
+
+@media (max-width: 400px) {
+    .hide-xs { display: none; }
+    .logo-title { font-size: 0.92rem; }
+    .nav-apk-btn,
+    .nav-support-btn,
+    .nav-history-btn {
+        padding: 5px 8px;
+        font-size: 0.7rem;
     }
 }
 
@@ -1202,21 +1523,6 @@ body {
     color: #818cf8;
 }
 
-/* --- Premium Developer Showcase Badge & Telegram Support --- */
-.developer-showcase-box {
-    margin: 22px auto 16px auto;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 12px;
-}
-
-.developer-card-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 12px;
-    padding: 8px 24px 8px 10px;
-    background: rgba(15, 23, 42, 0.75);
 /* ======================================================== */
 /* 🌟 LUXURY ANIMATED DEVELOPER SHOWCASE & SUPPORT PILL     */
 /* ======================================================== */
